@@ -72,7 +72,7 @@ actionlint
 | [DOCK SET PROGRESS](#dock-set-progress) | — | Draw a progress bar, circle or squircle over the Dock icon |
 | [DOCK GET SIZE](#dock-get-size) | — | Read the Dock tile size |
 | [DOCK GET SCREEN FRAME](#dock-get-screen-frame) | — | Read the visible frame of the main screen (without menu bar and Dock) |
-| [DOCK MENU](#dock-menu) | — | **Experimental prototype**, do not use in production |
+| [DOCK SET MENU](#dock-set-menu) | — | Add items to the Dock icon's application menu |
 
 **Platforms:** macOS only (Intel and Apple Silicon). 4D v16 or later.
 
@@ -88,7 +88,7 @@ actionlint
 <img width="668" alt="badge" src="https://user-images.githubusercontent.com/1725068/92133614-8b915b00-ee43-11ea-96e3-ab222be0fb72.png">
 
 - **The badge is removed when the plugin is unloaded** (when 4D quits).
-- **Main-process execution.** [DOCK SET BADGE](#dock-set-badge), [DOCK Get badge](#dock-get-badge), [DOCK Bounce](#dock-bounce), [DOCK CANCEL BOUNCE](#dock-cancel-bounce), [DOCK SET ICON](#dock-set-icon), [DOCK Get icon](#dock-get-icon), [DOCK GET SIZE](#dock-get-size) and [DOCK GET SCREEN FRAME](#dock-get-screen-frame) run their work in 4D's main process and return when it is done. [DOCK SET PROGRESS](#dock-set-progress) and [DOCK MENU](#dock-menu) schedule their work on the main thread and return immediately.
+- **Main-process execution.** [DOCK SET BADGE](#dock-set-badge), [DOCK Get badge](#dock-get-badge), [DOCK Bounce](#dock-bounce), [DOCK CANCEL BOUNCE](#dock-cancel-bounce), [DOCK SET ICON](#dock-set-icon), [DOCK Get icon](#dock-get-icon), [DOCK GET SIZE](#dock-get-size) and [DOCK GET SCREEN FRAME](#dock-get-screen-frame) run their work in 4D's main process and return when it is done. [DOCK SET PROGRESS](#dock-set-progress) and [DOCK SET MENU](#dock-set-menu) schedule their work on the main thread and return immediately.
 - **Thread safety.** `manifest.json` declares every command thread-safe. Calling the main-process commands above from a preemptive process has not been verified.
 - **Value ownership.** The JSON helpers in `4DPlugin-JSON.cpp` release every value that `PA_GetObjectProperty` returns, but only when the call succeeded. `ob_get_o` and `ob_get_c` hand their reference to the caller, who must release it. `tests/ownership/run.sh` checks this with a synthetic 4D engine and ASan/UBSan, without touching the Dock.
 - **No 4D errors.** No command raises a 4D error. Failures are silent: an empty result, or nothing happens.
@@ -412,21 +412,48 @@ SET WINDOW RECT($x;$offsetY;$x+$width;$height+Menu bar height;Frontmost window)
 
 ---
 
-## DOCK MENU
+## DOCK SET MENU
 
 ### Syntax
 
 ```
-DOCK MENU ( options )
+DOCK SET MENU ( options )
 ```
 
 | Parameter | Type | Description |
 |---|---|---|
-| `options` | Object | Ignored in the current implementation |
+| `options` | Object | Menu definition. Pass `New object()` to remove every custom item |
+
+`options.items` is a collection of objects:
+
+| Property | Type | Description |
+|---|---|---|
+| `title` | Text | Label of the item in the menu |
+| `methodName` | Text | Project method to run when the item is chosen |
 
 ### Description
 
-**Experimental prototype. Do not use it in production.** The command adds a Dock menu to the 4D application, with one hard-coded item, "My method". `options` is read but not used. Choosing the item runs the project method `TEST` from a background thread outside any 4D process. That is not a supported way to run 4D code and may crash 4D. The menu cannot be removed again during the session.
+Adds items to the menu that macOS shows when the Dock icon is right-clicked (or clicked and held). Each call replaces the previous menu. The command returns immediately: the items are installed on the main thread.
+
+Choosing an item runs the project method named by `methodName` in a new 4D process named `$dockmenu`, outside the process that built the menu, so the method runs as ordinary 4D code. Items whose `title` or `methodName` is missing or empty are ignored.
+
+The menu is exposed through the application delegate's `applicationDockMenu:` method, which is added to the delegate class the first time the command is called. Passing an object without items (or `New object()`) empties the menu, so the Dock falls back to the standard system menu.
+
+### Example
+
+```4d
+DOCK SET MENU(New object("items"; New collection( \
+	New object("title"; "Test Method"; "methodName"; "TEST"); \
+	New object("title"; "Refresh manifest"; "methodName"; "update_manifest_json"))))
+
+// remove the custom items
+DOCK SET MENU(New object())
+```
+
+### Limitations
+
+- Submenus are not implemented: nested `items` in an item object are ignored.
+- The menu belongs to the application, not to a window or a process.
 
 ---
 
@@ -438,6 +465,7 @@ DOCK MENU ( options )
 - **`Dock_Bounce_Indefinite` behaves unexpectedly.** Its value is `1`, not AppKit's critical request value `0`. Pass `0` for a bounce-until-active request.
 - **[DOCK Get icon](#dock-get-icon) returns an empty picture.** The icon could not be rendered or encoded as TIFF. Check with `Picture size`.
 - **The progress indicator stays visible.** Call [DOCK SET PROGRESS](#dock-set-progress) with `0` (or `1`) to show the plain icon again.
+- **The Dock menu does not appear.** The custom items are only shown once [DOCK SET MENU](#dock-set-menu) has received at least one valid item, and the Dock menu itself must be requested while 4D is running.
 - **[DOCK SET PROGRESS](#dock-set-progress) ignores an option.** Option values must be numbers. A text value such as `"40"` is ignored and the default applies.
 - **The screen frame looks upside down.** [DOCK GET SCREEN FRAME](#dock-get-screen-frame) uses bottom-left-origin macOS coordinates, not 4D's top-left window coordinates.
 - **Nothing happens on Windows.** The Windows binary is a stub; the commands are macOS only.
@@ -460,6 +488,10 @@ DOCK SET ICON ($icon)
 
 DOCK SET PROGRESS(0.5; New object("style"; 0))
 DOCK SET PROGRESS(0)
+
+DOCK SET MENU(New object("items"; New collection( \
+	New object("title"; "Test Method"; "methodName"; "TEST"))))
+DOCK SET MENU(New object())
 
 DOCK GET SIZE ($width;$height)
 DOCK GET SCREEN FRAME ($x;$y;$width;$height)

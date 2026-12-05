@@ -10,7 +10,9 @@
 
 #include "4DPlugin-Dock-Tile.h"
 #include "4DPlugin-JSON.h"
+#include "C_TEXT.h"
 #include "NSBezierPath+DockTile.h"
+#include "DockMenuController.h"
 
 #pragma mark -
 
@@ -66,7 +68,7 @@ void PluginMain(PA_long32 selector, PA_PluginParameters params) {
                 DOCK_SET_PROGRESS(params);
                 break;
             case 10 :
-                DOCK_MENU(params);
+                DOCK_SET_MENU(params);
                 break;
         }
         }
@@ -247,63 +249,58 @@ void DOCK_SET_PROGRESS(PA_PluginParameters params) {
     
 }
 
-#import <objc/objc-class.h>
-@interface DockDelegate : NSObject
-+ (id)shared;
-- (void) menuItemAction:(NSMenuItem *)sender;
-- (NSMenu *)applicationDockMenu:(NSApplication *)sender;
-@end
-@implementation DockDelegate
-+ (id)shared {
-    static DockDelegate *sharedInstance = nil;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        sharedInstance = [[self alloc] init];
-    });
-    return sharedInstance;
+static NSString *stringFromUTF8Text(const CUTF8String& text) {
+    return [[[NSString alloc] initWithBytes:text.data()
+                                     length:text.length()
+                                   encoding:NSUTF8StringEncoding] autorelease];
 }
 
-- (void) menuItemAction:(NSMenuItem *)sender
-{
-    NSLog(@"Menu Item Action");
-    // TODO execute sender method with name [sender representedObject]
-    // in a thread that 4D could execute it
-    dispatch_async(dispatch_get_global_queue( DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^(void){
-        PA_Unichar length[] = { 'T', 'E', 'S', 'T','(',')', 0 };
-        PA_Unistring key = PA_CreateUnistring(&length[0]);
-        PA_ExecuteMethod(&key);
-    });
-}
-
-- (NSMenu *)applicationDockMenu:(NSApplication *)sender
-{
-    NSMenu *menu = [[[NSMenu alloc] initWithTitle:@"dock app menu"] autorelease];
-    [menu setAutoenablesItems: NO];
-    
-    // TODO create menu according to DOCK MENU object parameters
-    NSMenuItem *item = [[[NSMenuItem alloc] initWithTitle:@"My method" action: @selector(menuItemAction:) keyEquivalent:@""] autorelease];
-    [item setEnabled: YES];
-    [item setTarget: [DockDelegate shared]];
-    [item setRepresentedObject: @"quit"]; // TODO add here data from params, ie. 4d method name
-    [menu addItem: item];
-
-    return menu;
-}
-
-@end
-
-void DOCK_MENU(PA_PluginParameters params) {
-    // TODO read params as object to build menu item, set data in [DockDelegate shared]
-    PA_ObjectRef options = PA_GetObjectParameter(params, 1);
-    if (ob_is_defined(options, L"items")) {
-        // convert to struct the array of object
+void addMenuItem(PA_ObjectRef object, DockMenuItem* parent) {
+    DockMenuController* menuController = (DockMenuController*) DockMenuController.shared;
+    if (!object || !ob_is_defined(object, L"items")) {
+        return;
     }
+    PA_CollectionRef items = ob_get_c(object, L"items");
+    if (!items) {
+        return;
+    }
+    PA_long32 count = PA_GetCollectionLength(items);
+    for(PA_long32 i = 0; i < count; ++i) {
+        PA_Variable v = PA_GetCollectionElement(items, i);
+        if(PA_GetVariableKind(v) == eVK_Object) {
+            PA_ObjectRef itemVar = PA_GetObjectVariable(v);
+            if(itemVar) {
+                CUTF8String title;
+                CUTF8String methodName;
+                // items without a title or a method name are skipped, except
+                // for the submenu case that is not implemented yet
+                if(ob_get_a(itemVar, L"title", &title) && ob_get_a(itemVar, L"methodName", &methodName)
+                   && title.length() && methodName.length()) {
+                    DockMenuItem menuItem;
+                    menuItem.title = stringFromUTF8Text(title);
+                    menuItem.methodName = stringFromUTF8Text(methodName);
+                    if (parent) {
+                        // TODO implement submenu by adding to DockMenuItem.items
+                    } else {
+                        [menuController add: menuItem];
+                    }
+                }
+                // PA_GetObjectVariable hands the reference held by v to us
+                PA_DisposeObject(itemVar);
+            }
+        }
+    }
+    // ob_get_c returns an owned reference
+    PA_DisposeCollection(items);
+}
 
-    dispatch_async(dispatch_get_main_queue(), ^{
-        Method delegateMethod = class_getInstanceMethod(objc_getClass("DockDelegate"), @selector(applicationDockMenu:));
-        IMP imp = method_getImplementation(delegateMethod);
-        class_addMethod([[[NSApplication sharedApplication] delegate] class], @selector(applicationDockMenu:), imp, method_getTypeEncoding(delegateMethod));
-    });
+void DOCK_SET_MENU(PA_PluginParameters params) {
+    DockMenuController* menuController = (DockMenuController*) DockMenuController.shared;
+    [menuController clearAll];
+
+    // Read items from params
+    PA_ObjectRef options = PA_GetObjectParameter(params, 1);
+    addMenuItem(options, nil);
 }
 
 // MARK:- draw

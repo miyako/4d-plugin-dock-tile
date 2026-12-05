@@ -8,7 +8,8 @@ import subprocess
 import sys
 from unittest.mock import patch
 
-from helper_support import Fixture, ROOT, original, source
+from helper_support import (Fixture, ROOT, original, source,
+                            without_dock_menu_project_entries)
 
 
 class SourceVersionTests(Fixture):
@@ -83,7 +84,12 @@ class SourceVersionTests(Fixture):
                     b'CFBundleShortVersionString = "2.3.0";',
                     b'CFBundleShortVersionString = "' + version + b'";',
                 ).replace(b"Dock Tile version 2.3.0,", b"Dock Tile version " + version + b",")
-            self.assertEqual((ROOT / path).read_bytes(), expected, path)
+            actual = (ROOT / path).read_bytes()
+            if path == source.PROJECT:
+                # PR #9 lists DockMenuController.cpp/.h; nothing else may differ
+                actual = without_dock_menu_project_entries(actual)
+                expected = without_dock_menu_project_entries(expected)
+            self.assertEqual(actual, expected, path)
 
     def test_live_and_stable_all_bump_modes_exact_bytes_modes_and_absence(self):
         for version in (self.version, "3.2.1"):
@@ -371,7 +377,20 @@ class SourceVersionTests(Fixture):
             "git", "diff", "--name-only",
             "7011c505b670ff74dadc19eb30a24dc2eee87177", "--",
             "test", "a", "lib", "include", "4D Plugin API", "support",
-            "manifest.json", "constants.json", "constants.xlf",
+            "constants.json", "constants.xlf",
             "Dock Tile.vcxproj", "Dock Tile.sln", "Dock Tile.zip", "Dock Tile.dmg",
         ], cwd=ROOT)
         self.assertEqual(diff, b"")
+
+        # PR #9 renamed the experimental DOCK MENU command; the manifest may
+        # differ from the intake by that single line and nothing else.
+        manifest = subprocess.check_output([
+            "git", "diff", "--unified=0",
+            "7011c505b670ff74dadc19eb30a24dc2eee87177", "--", "manifest.json",
+        ], cwd=ROOT)
+        removed = [line for line in manifest.splitlines()
+                   if line.startswith(b"-") and not line.startswith(b"---")]
+        added = [line for line in manifest.splitlines()
+                 if line.startswith(b"+") and not line.startswith(b"+++")]
+        self.assertEqual(removed, [b'-            "syntax": "DOCK MENU(&J)",'])
+        self.assertEqual(added, [b'+            "syntax": "DOCK SET MENU(&J)",'])

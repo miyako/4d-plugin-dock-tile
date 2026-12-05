@@ -3,6 +3,7 @@
 import contextlib
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -15,6 +16,27 @@ INTAKE = "7011c505b670ff74dadc19eb30a24dc2eee87177"
 TRAILER = "Co-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>"
 sys.path.insert(0, str(ROOT / ".github/scripts"))
 import source_version as source
+
+# PR #9 adds DockMenuController.cpp/.h to the Xcode project and renames the
+# experimental DOCK MENU command to DOCK SET MENU. Those are the only intake
+# deltas permitted in the coordinator's project files; everything else there,
+# and the committed package around them, must still match the intake commit.
+DOCK_MENU_PROJECT_ENTRY = re.compile(
+    rb"^.*(?:48FF3EA026AFCE9B00294463|48FF3EA126AFCE9B00294463|"
+    rb"48FF3E9E26AFCE9B00294463|48FF3E9F26AFCE9B00294463).*\n",
+    re.MULTILINE,
+)
+
+
+def without_dock_menu_project_entries(data):
+    """Strip the two DOCK SET MENU source entries from a pbxproj payload."""
+    return DOCK_MENU_PROJECT_ENTRY.sub(b"", data)
+
+
+def without_dock_menu_command_rename(data):
+    """Reverse the DOCK MENU -> DOCK SET MENU rename in a manifest payload."""
+    return data.replace(b'"DOCK SET MENU(&J)"', b'"DOCK MENU(&J)"')
+
 
 
 @contextlib.contextmanager

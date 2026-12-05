@@ -11,7 +11,9 @@ import unittest
 
 import yaml
 
-from helper_support import Fixture, ROOT, original, source
+from helper_support import (Fixture, ROOT, original, source,
+                            without_dock_menu_command_rename,
+                            without_dock_menu_project_entries)
 import native
 
 
@@ -381,11 +383,18 @@ class NativeWorkflowContractTests(unittest.TestCase):
         path = "Dock Tile.xcodeproj/project.pbxproj"
         normalize = lambda data: re.sub(
             rb"((?:MARKETING_VERSION|CURRENT_PROJECT_VERSION)\s*=\s*)[0-9.]+;",
-            rb"\g<1>VERSION;", data)
+            rb"\g<1>VERSION;", without_dock_menu_project_entries(data))
         self.assertEqual(normalize((ROOT / path).read_bytes()), normalize(original(path)))
         for path in ("Dock Tile.vcxproj", "Dock Tile.sln", "constants.xlf", "manifest.json",
                      str(CONTENTS / "Windows64/Dock Tile.4DX"),
                      *(str(path) for path in native.FILES[1:-1]),
                      str(CONTENTS / "QuickLook/Thumbnail.png")):
             with self.subTest(path=path):
-                self.assertEqual((ROOT / path).read_bytes(), original(path))
+                actual = (ROOT / path).read_bytes()
+                expected = original(path)
+                if path == "manifest.json":
+                    # PR #9 renamed the experimental DOCK MENU command; that
+                    # one line is the only manifest delta allowed
+                    self.assertIn(b'"DOCK SET MENU(&J)"', actual)
+                    actual = without_dock_menu_command_rename(actual)
+                self.assertEqual(actual, expected)
